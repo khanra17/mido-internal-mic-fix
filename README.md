@@ -7,11 +7,10 @@ Recording and calls use the working top microphone, and you choose which mic to 
 
 - **The top mic works everywhere**: voice typing, recorders, stereo video, app calls
   (WhatsApp, Telegram) and SIM calls, on the earpiece as well as the loudspeaker.
-- **You choose the mic** in the *Mic Switch* app, separately for calls, apps and AudioRelay:
+- **You choose the mic** in the *Mic Switch* app, separately for calls and apps:
   - Phone (top mic)
   - Bluetooth earphones
-  - Another device: sound received through AudioRelay becomes this phone's microphone
-- **Quick Settings tile** *Microphone*: tap to switch everything between phone and
+- **Quick Settings tile** *Microphone*: tap to switch calls and apps between phone and
   Bluetooth, long-press for the separate choices.
 
 Everything starts on **Phone**. In a Bluetooth call you then hear the call in the
@@ -22,12 +21,6 @@ earphones while the other side hears you through the phone's top mic.
 - While the Bluetooth mic is open, earphone sound drops to call quality. That is how
   Bluetooth works on Android 10. An app recording starts on the phone mic and moves to
   the earphones after about a second.
-- **Another device**: choose it first, then start playback in AudioRelay. While it is
-  selected, AudioRelay's sound goes to the recording app instead of the speaker, and
-  recording apps hear silence if AudioRelay is not playing. It works in apps and call
-  apps, not in SIM calls.
-- To **stream this phone's mic** with AudioRelay, set the *AudioRelay* choice. Do not
-  combine it with *Apps: Another device*; AudioRelay would stream its own sound back.
 - Earpiece and Bluetooth calls automatically get +18 dB via `ADC3 Volume=8` combined
   with a permanent kernel `mic_gain=+12 dB` offset. Normal recordings, loudspeaker
   calls and wired headsets stay at stock net gain (`Volume=2`).
@@ -52,17 +45,15 @@ modified. If audio fails, use KernelSU safe mode.
 | `patch-mixer.awk` | Makes the top mic the primary input of every built-in mic path across three variants (`phone`, `calls`, `bluetooth`), and balances `ADC1`/`ADC2`/`ADC3 Volume` around the permanent `mic_gain=+12 dB` offset (`8` for earpiece/Bluetooth calls, `2` elsewhere). |
 | `patch-platform.awk` | Selects the single-mic calibration (`acdb_id="4"`) for earpiece calls. The stock dual-mic one mutes a signal that comes only from the top mic. |
 | `service.sh` + `apply.sh` | Applies `mic_gain=12`, mounts the right mixer file, and uses KernelSU's `busybox inotifyd` (~0.4 MB RSS) to sleep until *Mic Switch* saves a choice. Switching never needs a reboot. |
-| `RemoteMic.java` | Connects AudioRelay's playback to recording apps inside `audioserver`, then exits immediately. |
-| `HeadsetMic.java` | Opens and closes the headset voice link for ordinary recordings. Runs only while Bluetooth is selected for apps or AudioRelay. |
+| `HeadsetMic.java` | Opens and closes the headset voice link for ordinary recordings. Runs only while Bluetooth is selected for apps. |
 
 The two generated files are bind-mounted over the vendor ones. Switching between
 variants swaps the mixer file and restarts the audio HAL, waiting until no call or
 recording is active.
 
-When everything is set to **Phone** (or **Bluetooth** for calls only, or **Another
-device**), no background Java process runs at all—only `busybox inotifyd` waiting on
-the app's config directory. Nothing ever records audio, and the app needs no
-permissions.
+When apps are set to **Phone** (even when calls are set to **Bluetooth**), no
+background Java process runs at all—only `busybox inotifyd` waiting on the app's
+config directory. Nothing ever records audio, and the app needs no permissions.
 
 ## Test status
 
@@ -77,8 +68,7 @@ Measured on the phone (Redmi Note 4 `mido`, Android 10):
 | Earpiece app call (`src=7`, earpiece) | `voice-dmic-ef`, `txacdb_id 4`, `ADC3 Volume=8` (`+18.1 dB` boost, `25.8 dB` SNR — 1.6 dB cleaner than `+20 dB` digital) |
 | Bluetooth app call, phone mic (`phone`/`calls`) | `bt-sco-headset-wb` output, `Voip_Tx` on `TERT_MI2S_TX`, `ADC3 Volume=8`, live audio `-43` to `-46 dB` |
 | Bluetooth app call, earbud mic (`bluetooth`) | `bt-sco-headset-wb` output, `Voip_Tx` on `INTERNAL_BT_SCO_TX`, top mic off (`DEC1 MUX=ZERO`), live earbud mic audio |
-| Bluetooth app recording (`Apps=Bluetooth`) | `HeadsetMic` opens SCO (`IN=7`), AudioRelay stays on phone (`IN=15`), SCO releases on stop and on `pkill -xf` |
-| Another device as the mic (apps & call apps) | Exact digital loopback (`-23.8 dB`), zero speaker output, zero background process |
+| Bluetooth app recording (`Apps=Bluetooth`) | `HeadsetMic` opens SCO (`IN=7`), releases SCO on stop and on `pkill -xf` |
 | Live switching & Quick Settings tile | Swaps `phone`/`calls`/`bluetooth` without reboot; defers HAL restart while mic is busy |
 | Fresh install & idle footprint | App status fills on first launch; `busybox inotifyd` uses ~432 KB RSS with no Java daemon running |
 

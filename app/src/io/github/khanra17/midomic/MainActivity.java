@@ -24,10 +24,6 @@ import java.nio.file.Files;
 public final class MainActivity extends Activity {
     private static final String[] MICS = {Config.PHONE, Config.BLUETOOTH};
     private static final String[] MIC_LABELS = {"Phone (top mic)", "Bluetooth earphones"};
-    private static final String[] MICS_AND_DEVICE =
-            {Config.PHONE, Config.BLUETOOTH, Config.DEVICE};
-    private static final String[] MIC_AND_DEVICE_LABELS =
-            {"Phone (top mic)", "Bluetooth earphones", "Another device (through AudioRelay)"};
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private LinearLayout page;
@@ -50,16 +46,14 @@ public final class MainActivity extends Activity {
         super.onResume();
         page.removeAllViews();
         Config config = new Config(getDataDir());
-        choice(config, Config.CALLS, "Calls", "Phone calls, WhatsApp, Telegram and other call apps. "
-                + "Another device works in call apps only, not in SIM calls.",
-                MICS_AND_DEVICE, MIC_AND_DEVICE_LABELS);
-        choice(config, Config.APPS, "Apps", "Voice typing, recorders and everything else",
-                MICS_AND_DEVICE, MIC_AND_DEVICE_LABELS);
-        choice(config, Config.RELAY, "AudioRelay", "When AudioRelay streams this phone's microphone",
+        choice(config, Config.CALLS, "Calls",
+                "Phone calls, WhatsApp, Telegram and other call apps",
                 MICS, MIC_LABELS);
-        text("Another device: choose it first, then start playback in AudioRelay. "
-                + "Its sound goes to the apps that record instead of the speaker.", 14, 0.7f);
+        choice(config, Config.APPS, "Apps",
+                "Voice typing, recorders and everything else",
+                MICS, MIC_LABELS);
         status = text("", 14, 0.7f);
+        status.setPadding(0, dp(18), 0, 0);
         refreshStatus.run();
     }
 

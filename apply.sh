@@ -31,7 +31,7 @@ show_status() {
 wanted_variant() {
     if [ "$(choice calls phone)" = bluetooth ]; then
         echo bluetooth
-    elif [ "$(choice apps phone)" = bluetooth ] || [ "$(choice relay phone)" = bluetooth ]; then
+    elif [ "$(choice apps phone)" = bluetooth ]; then
         echo calls
     else
         echo phone
@@ -72,35 +72,9 @@ do
 done
 apply_mic_gain
 
-relay_uid=$(stat -c %u "/data/user/0/$(choice relay_app com.azefsw.audioconnect)" 2>/dev/null)
-result="Module active."
-
-# Another device as the mic: the audio server keeps the redirection until it restarts.
-remote=
-[ "$(choice calls phone)" = device ] && remote="$remote calls"
-[ "$(choice apps phone)" = device ] && remote="$remote apps"
-[ -n "$remote" ] && remote="$relay_uid$remote"
-registered=$(/system/bin/dumpsys media.audio_policy | grep -c 'address: midomic')
-if [ -n "$remote" ] && [ -z "$relay_uid" ]; then
-    result="AudioRelay is not installed, so another device cannot be the mic."
-elif [ -n "$remote" ]; then
-    if [ "$registered" = 0 ] || [ "$remote" != "$(cat "$MODDIR/remote" 2>/dev/null)" ]; then
-        if (exec_java RemoteMic $remote); then
-            echo "$remote" > "$MODDIR/remote"
-        else
-            rm -f "$MODDIR/remote"
-            result="Could not use another device as the mic."
-        fi
-    fi
-elif [ "$registered" != 0 ]; then
-    (exec_java RemoteMic)
-    rm -f "$MODDIR/remote"
+# Android does not open the headset's voice link for ordinary recordings.
+if [ "$(choice apps phone)" = bluetooth ]; then
+    (exec_java HeadsetMic) &
 fi
 
-# Android does not open the headset's voice link for ordinary recordings.
-listen=
-[ "$(choice apps phone)" = bluetooth ] && listen=apps
-[ "$(choice relay phone)" = bluetooth ] && listen="$listen relay"
-[ -n "$listen" ] && (exec_java HeadsetMic "${relay_uid:--1}" $listen) &
-
-show_status "$result"
+show_status "Module active."

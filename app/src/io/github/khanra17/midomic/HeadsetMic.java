@@ -11,13 +11,11 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 
-import java.lang.reflect.Method;
-import java.util.Arrays;
 import java.util.List;
 
 /**
- * Lets ordinary recordings hear the Bluetooth headset. Run by apply.sh as
- * {@code HeadsetMic RELAY_UID apps|relay...}, only while one of those uses it.
+ * Lets ordinary recordings hear the Bluetooth headset. Run by apply.sh only
+ * while Bluetooth is selected for apps.
  *
  * A headset mic works only while its voice link is open, and Android opens that
  * only for apps that ask. This opens it when a recording starts and closes it
@@ -31,11 +29,7 @@ public final class HeadsetMic {
     private static final long CALL_ENDING_MS = 1000;
     private static final long RELEASE_MS = 1500;
 
-    private final int relayUid;
-    private final boolean forApps;
-    private final boolean forRelay;
     private final AudioManager audio;
-    private final Method getClientUid;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private boolean open;
 
@@ -44,19 +38,12 @@ public final class HeadsetMic {
         Class<?> thread = Class.forName("android.app.ActivityThread");
         Context context = (Context) thread.getMethod("getSystemContext")
                 .invoke(thread.getMethod("systemMain").invoke(null));
-        List<String> categories = Arrays.asList(args).subList(1, args.length);
-        new HeadsetMic(context, Integer.parseInt(args[0]), categories.contains(Config.APPS),
-                categories.contains(Config.RELAY)).start();
+        new HeadsetMic(context).start();
         Looper.loop();
     }
 
-    private HeadsetMic(Context context, int relayUid, boolean forApps, boolean forRelay)
-            throws ReflectiveOperationException {
-        this.relayUid = relayUid;
-        this.forApps = forApps;
-        this.forRelay = forRelay;
+    private HeadsetMic(Context context) throws ReflectiveOperationException {
         audio = AudioManager.class.getConstructor(Context.class).newInstance(context);
-        getClientUid = AudioRecordingConfiguration.class.getMethod("getClientUid");
     }
 
     private void start() {
@@ -117,29 +104,16 @@ public final class HeadsetMic {
         Log.i(TAG, "headset mic released");
     }
 
-    /** AudioRelay's own choice wins when it records together with another app. */
     private boolean headsetWanted() {
-        boolean wanted = false;
         for (AudioRecordingConfiguration recording : audio.getActiveRecordingConfigurations()) {
             int source = recording.getClientAudioSource();
             if (source == AudioSource.VOICE_COMMUNICATION || source == AudioSource.REMOTE_SUBMIX
                     || source == SOURCE_HOTWORD || recording.isClientSilenced()) {
                 continue;
             }
-            if (uidOf(recording) == relayUid) {
-                return forRelay;
-            }
-            wanted |= forApps;
+            return true;
         }
-        return wanted;
-    }
-
-    private int uidOf(AudioRecordingConfiguration recording) {
-        try {
-            return (int) getClientUid.invoke(recording);
-        } catch (ReflectiveOperationException e) {
-            throw new IllegalStateException(e);
-        }
+        return false;
     }
 
     private boolean headsetConnected() {

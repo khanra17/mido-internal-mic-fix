@@ -11,13 +11,10 @@ import java.util.Properties;
 final class Config {
     static final String CALLS = "calls";
     static final String APPS = "apps";
-    static final String RELAY = "relay";
-    static final String[] MIC_KEYS = {CALLS, APPS, RELAY};
+    static final String[] MIC_KEYS = {CALLS, APPS};
 
     static final String PHONE = "phone";
     static final String BLUETOOTH = "bluetooth";
-    /** Sound received from another device through AudioRelay. */
-    static final String DEVICE = "device";
 
     private final File file;
     private final Properties values = new Properties();
@@ -32,7 +29,7 @@ final class Config {
     }
 
     String get(String key) {
-        return values.getProperty(key, PHONE);
+        return BLUETOOTH.equals(values.getProperty(key)) ? BLUETOOTH : PHONE;
     }
 
     void set(String key, String value) {
