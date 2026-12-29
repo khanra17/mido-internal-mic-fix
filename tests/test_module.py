@@ -108,16 +108,14 @@ class MixerTests(AwkTests):
         old, new = self.controls(STOCK), self.controls(result.stdout)
         self.assertEqual(list(old), list(new))
         self.assertEqual({name for name in old if old[name] != new[name]},
-                         MIC_PATHS | GAIN_ONLY_PATHS)
+                         MIC_PATHS | BT_MIC_PATHS | GAIN_ONLY_PATHS)
         self.assertIn("<!-- unrelated settings must survive -->", result.stdout)
 
     def test_top_mic_is_always_the_primary_input(self):
-        with_headset = MIC_PATHS | BT_MIC_PATHS
         boosted = {"voice-dmic-ef"} | BT_MIC_PATHS
-        for variant, names in (("bluetooth", MIC_PATHS), ("calls", with_headset),
-                               ("phone", with_headset)):
+        for variant in ("bluetooth", "calls", "phone"):
             new = self.controls(self.patch(STOCK, variant=variant).stdout)
-            for name in names:
+            for name in sorted(MIC_PATHS | BT_MIC_PATHS):
                 with self.subTest(variant=variant, path=name):
                     values = dict(new[name])
                     self.assertEqual(values["DEC1 MUX"], "ADC2")
@@ -139,7 +137,7 @@ class MixerTests(AwkTests):
             with self.subTest(variant=variant):
                 new = self.controls(self.patch(STOCK, variant=variant).stdout)
                 changed = {name for name in headset if headset[name] != new[name]}
-                self.assertEqual(changed, moved | BT_MIC_PATHS)
+                self.assertEqual(changed, moved)
                 for name in moved:
                     source = [c for c, _ in new[name] if "_Tx Mixer" in c or "MultiMedia" in c]
                     self.assertEqual(len(source), 1)
@@ -196,8 +194,8 @@ class BuildTests(unittest.TestCase):
             base = Path(temp)
             apk = base / "test.apk"
             apk.write_bytes(b"apk\r\nbytes")
-            first = self.builder.build(base / "first", apk)
-            second = self.builder.build(base / "second", apk)
+            first = self.builder.build(base / "first", apk, apk)
+            second = self.builder.build(base / "second", apk, apk)
             self.assertEqual(first.read_bytes(), second.read_bytes())
             digest = hashlib.sha256(first.read_bytes()).hexdigest()
             self.assertEqual(
@@ -209,14 +207,15 @@ class BuildTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             apk = Path(temp) / "test.apk"
             apk.write_bytes(b"apk\r\nbytes")
-            archive = self.builder.build(Path(temp), apk)
+            archive = self.builder.build(Path(temp), apk, apk)
             with zipfile.ZipFile(archive) as bundle:
-                self.assertEqual(set(bundle.namelist()), {*self.builder.PAYLOAD, self.builder.APK})
+                binaries = {self.builder.APK, self.builder.CALL_MIC}
+                self.assertEqual(set(bundle.namelist()), {*self.builder.PAYLOAD, *binaries})
                 self.assertEqual(bundle.read(self.builder.APK), apk.read_bytes())
                 self.assertEqual(bundle.read("skip_mount"), b"")
                 for entry in bundle.infolist():
                     data = bundle.read(entry)
-                    if entry.filename != self.builder.APK:
+                    if entry.filename not in binaries:
                         self.assertNotIn(b"\r", data)
                     expected = 0o755 if entry.filename in self.builder.EXECUTABLES else 0o644
                     self.assertEqual(stat.S_IMODE(entry.external_attr >> 16), expected)
@@ -231,6 +230,16 @@ class BuildTests(unittest.TestCase):
         common = (ROOT / "common.sh").read_text()
         for name in ("STOCK_MIXER", "STOCK_PLATFORM", "PHONE", "CALLS", "BLUETOOTH", "PLATFORM"):
             self.assertRegex(common, rf"(?m)^{name}_SHA256=[0-9a-f]{{64}}$")
+
+    def test_live_switching_uses_the_same_mixers(self):
+        source = (ROOT / "native/call_mic.c").read_text(encoding="utf-8")
+        calls = re.findall(r'CALL\("\w+", "(\w+)", "(\w+)", "(\w+)"\)', source)
+        rewired = re.findall(r'uplink\["(\w+_Tx Mixer) (\w+)"\] = "(\w+_Tx Mixer) (\w+)"',
+                             (ROOT / "patch-mixer.awk").read_text(encoding="utf-8"))
+        self.assertEqual(len(calls), 3)
+        self.assertLessEqual(
+            {(f"{mic} Mixer", f"{headset}_{name}", f"{mic} Mixer", f"TERT_MI2S_TX_{name}")
+             for mic, headset, name in calls}, set(rewired))
 
     def test_app_id_matches_everywhere(self):
         manifest = ET.parse(ROOT / "app/AndroidManifest.xml").getroot()

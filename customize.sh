@@ -36,7 +36,7 @@ previous=/data/adb/modules/mido_internal_mic_fix/variant
 if [ -f "$previous" ]; then cp "$previous" "$MODPATH/variant"; else echo phone > "$MODPATH/variant"; fi
 
 set_perm_recursive "$MODPATH" 0 0 0755 0644
-for script in post-fs-data.sh service.sh apply.sh uninstall.sh; do
+for script in post-fs-data.sh service.sh apply.sh uninstall.sh call_mic; do
     set_perm "$MODPATH/$script" 0 0 0755
 done
 set_perm_recursive "$MODPATH/config" 0 0 0755 0644 u:object_r:vendor_configs_file:s0

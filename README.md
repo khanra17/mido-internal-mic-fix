@@ -11,13 +11,15 @@ Recording and calls use the working top microphone, and you choose which mic to 
   - Phone (top mic)
   - Bluetooth earphones
 - **Quick Settings tile** *Microphone*: tap to switch calls and apps between phone and
-  Bluetooth, long-press for the separate choices.
+  Bluetooth, also during a call; long-press for the separate choices.
 
 Everything starts on **Phone**. In a Bluetooth call you then hear the call in the
 earphones while the other side hears you through the phone's top mic.
 
 ## Good to know
 
+- Tapping the tile during a Bluetooth call changes the mic within about a second. A
+  change for app recordings waits until the current call or recording ends.
 - While the Bluetooth mic is open, earphone sound drops to call quality. That is how
   Bluetooth works on Android 10. An app recording starts on the phone mic and moves to
   the earphones after about a second.
@@ -45,11 +47,13 @@ modified. If audio fails, use KernelSU safe mode.
 | `patch-mixer.awk` | Makes the top mic the primary input of every built-in mic path across three variants (`phone`, `calls`, `bluetooth`), and balances `ADC1`/`ADC2`/`ADC3 Volume` around the permanent `mic_gain=+12 dB` offset (`8` for earpiece/Bluetooth calls, `2` elsewhere). |
 | `patch-platform.awk` | Selects the single-mic calibration (`acdb_id="4"`) for earpiece calls. The stock dual-mic one mutes a signal that comes only from the top mic. |
 | `service.sh` + `apply.sh` | Applies `mic_gain=12`, mounts the right mixer file, and uses KernelSU's `busybox inotifyd` (~0.4 MB RSS) to sleep until *Mic Switch* saves a choice. Switching never needs a reboot. |
+| `native/call_mic.c` | Switches the mic of a running Bluetooth call in the kernel's mixer, because the audio HAL reads its mixer file only when it starts. Runs only from a change during a call until that call ends, and sleeps until the mixer or the choice changes. |
 | `HeadsetMic.java` | Opens and closes the headset voice link for ordinary recordings. Runs only while Bluetooth is selected for apps. |
 
 The two generated files are bind-mounted over the vendor ones. Switching between
 variants swaps the mixer file and restarts the audio HAL, waiting until no call or
-recording is active.
+recording is active. Until then `call_mic` keeps the chosen mic connected, also when the
+call moves to the earpiece or loudspeaker and back.
 
 When apps are set to **Phone** (even when calls are set to **Bluetooth**), no
 background Java process runs at all—only `busybox inotifyd` waiting on the app's
@@ -69,12 +73,17 @@ Measured on the phone (Redmi Note 4 `mido`, Android 10):
 | Bluetooth app call, phone mic (`phone`/`calls`) | `bt-sco-headset-wb` output, `Voip_Tx` on `TERT_MI2S_TX`, `ADC3 Volume=8`, live audio `-43` to `-46 dB` |
 | Bluetooth app call, earbud mic (`bluetooth`) | `bt-sco-headset-wb` output, `Voip_Tx` on `INTERNAL_BT_SCO_TX`, top mic off (`DEC1 MUX=ZERO`), live earbud mic audio |
 | Bluetooth app recording (`Apps=Bluetooth`) | `HeadsetMic` opens SCO (`IN=7`), releases SCO on stop and on `pkill -xf` |
-| Live switching & Quick Settings tile | Swaps `phone`/`calls`/`bluetooth` without reboot; defers HAL restart while mic is busy |
+| Quick Settings tile between calls | Swaps `phone`/`calls`/`bluetooth` without reboot |
+| Tile during a simulated Bluetooth SIM call, also with quick taps | The other mic is connected after 1.5 s; the call stays open |
+| Choice changed during a simulated Bluetooth app call | Top mic audio stops and returns within about 1 s, starting from either choice |
+| The same over a real Bluetooth voice link (realme Buds Air7) | Live earphone mic audio after the switch, top mic audio after switching back |
+| Moving such calls between Bluetooth, earpiece and loudspeaker | The right mic is connected after 72 of 72 checks |
+| Killing `call_mic` during a call | Back within 2 s |
 | Fresh install & idle footprint | App status fills on first launch; `busybox inotifyd` uses ~432 KB RSS with no Java daemon running |
 
 SIM calls were checked in the earlier build with a simulated call session (no SIM): the
 right mic and output are selected, though nobody has listened to a real cellular call
-yet.
+yet. The same applies to switching the mic during one.
 
 ## Build
 
@@ -83,7 +92,7 @@ python -m unittest discover -s tests -v
 python tools/build.py
 ```
 
-Needs a JDK and the Android SDK (platform and build-tools); no Gradle. The APK is signed
+Needs a JDK and the Android SDK (platform, build-tools and NDK); no Gradle. The APK is signed
 with the Android debug key unless `MIDOMIC_KEYSTORE` and `MIDOMIC_KEYSTORE_PASSWORD` are
 set. Tests additionally need POSIX `awk`.
 

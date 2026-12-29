@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Build the Mic Switch APK and the KernelSU ZIP.
+"""Build the Mic Switch APK, call_mic and the KernelSU ZIP.
 
-Needs a JDK and the Android SDK (platform and build-tools); no Gradle.
+Needs a JDK and the Android SDK (platform, build-tools and NDK); no Gradle.
 Set ANDROID_HOME and JAVA_HOME if they are not in a standard location. The APK is
 signed with the Android debug key unless MIDOMIC_KEYSTORE and
 MIDOMIC_KEYSTORE_PASSWORD point to another one. Updates need the same key.
@@ -22,6 +22,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "app"
 APK = "midomic.apk"
+CALL_MIC = "call_mic"
 MIN_SDK = 29
 PAYLOAD = (
     "module.prop", "customize.sh", "common.sh", "patch-mixer.awk",
@@ -31,6 +32,7 @@ PAYLOAD = (
 )
 EXECUTABLES = {
     "customize.sh", "post-fs-data.sh", "service.sh", "apply.sh", "uninstall.sh",
+    CALL_MIC,
 }
 
 
@@ -116,7 +118,17 @@ def build_apk(destination: Path) -> Path:
     return apk
 
 
-def build(destination: Path, apk: Path) -> Path:
+def build_call_mic(destination: Path) -> Path:
+    prebuilt = newest(sdk_root() / "ndk") / "toolchains/llvm/prebuilt"
+    clang = next(prebuilt.glob("*/bin/clang.exe" if os.name == "nt" else "*/bin/clang"))
+    destination.mkdir(parents=True, exist_ok=True)
+    tool = destination / CALL_MIC
+    run(clang, f"--target=aarch64-linux-android{MIN_SDK}", "-O2", "-s",
+        "-Wall", "-Wextra", "-Werror", "-o", tool, ROOT / "native/call_mic.c")
+    return tool
+
+
+def build(destination: Path, apk: Path, call_mic: Path) -> Path:
     props = properties()
     destination.mkdir(parents=True, exist_ok=True)
     archive = destination / f"mido-internal-mic-fix-{props['version']}.zip"
@@ -126,6 +138,7 @@ def build(destination: Path, apk: Path) -> Path:
             data = (ROOT / name).read_bytes().replace(b"\r\n", b"\n")
             add(bundle, name, data)
         add(bundle, APK, apk.read_bytes())
+        add(bundle, CALL_MIC, call_mic.read_bytes())
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
     archive.with_suffix(".zip.sha256").write_text(
         f"{digest}  {archive.name}\n", encoding="ascii", newline="\n"
@@ -147,7 +160,7 @@ def main() -> None:
     parser.add_argument("--out", type=Path, default=ROOT / "dist")
     args = parser.parse_args()
     destination = args.out.resolve()
-    result = build(destination, build_apk(destination))
+    result = build(destination, build_apk(destination), build_call_mic(destination))
     print(result)
     print(result.with_suffix(".zip.sha256").read_text(encoding="ascii").strip())
 

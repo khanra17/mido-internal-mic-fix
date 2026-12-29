@@ -54,14 +54,18 @@ exec_java() {
 pkill -xf "$LISTENER"
 
 # Reloading the HAL cuts all audio for a moment, so wait for calls and recordings.
+# Until then call_mic switches a running Bluetooth call without the HAL. It returns
+# when the choice changes or the recordings end.
 while variant=$(wanted_variant)
     ! same_file "$MODDIR/config/$variant.xml" "$VENDOR_ETC/$MIXER"
 do
     if microphone_busy; then
-        show_status "Waiting for the current call or recording to end."
-        sleep 1
+        show_status "Bluetooth calls are switched. The rest follows after this call or recording."
+        "$MODDIR/call_mic" "$APP_DATA/config" watch || sleep 1
         continue
     fi
+    # A mic that is still connected would become part of the reloaded HAL's defaults.
+    "$MODDIR/call_mic" "$APP_DATA/config"
     if ! mount_config "$MODDIR/config/$variant.xml" "$MIXER"; then
         show_status "Another module changed the audio files. Nothing was applied."
         exit 1
@@ -71,6 +75,8 @@ do
     sleep 4
 done
 apply_mic_gain
+# The choice may have been changed back during a call.
+"$MODDIR/call_mic" "$APP_DATA/config"
 
 # Android does not open the headset's voice link for ordinary recordings.
 if [ "$(choice apps phone)" = bluetooth ]; then

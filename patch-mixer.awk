@@ -14,7 +14,9 @@
 #   phone      nobody: calls and recordings listen through the top mic
 #   calls      recordings only: calls listen through the top mic
 #   bluetooth  calls and recordings
-# Sound still plays in the headset in every variant.
+# Sound still plays in the headset in every variant. The top mic's own controls are
+# set in every variant too, so that call_mic can switch to it during a call. They
+# have no effect while the headset mic is connected.
 
 # The kernel sound_control mic_gain stays at +12 dB globally so earpiece and
 # Bluetooth calls reach +18 dB via ADC3 Volume=8 (better SNR than +20 dB digital)
@@ -77,9 +79,9 @@ BEGIN {
     # gain at stock level under the permanent mic_gain=+12 dB offset.
     list = "adc2 adc3 speaker-mic handset-mic speaker-dmic-endfire " \
         "speaker-dmic-broadside handset-stereo-dmic-ef speaker-stereo-dmic-ef " \
-        "voice-dmic-ef voice-speaker-dmic-ef voice-tty-vco-handset-mic"
+        "voice-dmic-ef voice-speaker-dmic-ef voice-tty-vco-handset-mic " \
+        "bt-sco-mic bt-sco-mic-wb"
     if (variant == "phone" || variant == "calls") {
-        list = list " bt-sco-mic bt-sco-mic-wb"
         # Call uplink mixers: SIM slots, VoLTE/VoWiFi and app (VoIP) calls.
         uplink["Voice_Tx Mixer INTERNAL_BT_SCO_TX_Voice"] = "Voice_Tx Mixer TERT_MI2S_TX_Voice"
         uplink["Voice2_Tx Mixer INTERNAL_BT_SCO_TX_Voice2"] = "Voice2_Tx Mixer TERT_MI2S_TX_Voice2"

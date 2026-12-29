@@ -1,6 +1,6 @@
 id=mido_internal_mic_fix
 name=mido Internal Mic Fix
-version=v2.1.0
-versionCode=3
+version=v2.2.0
+versionCode=4
 author=khanra17
 description=Uses the working top microphone of the Redmi Note 4 (mido) for recording and calls, and lets you choose the phone or Bluetooth mic for calls and apps.
