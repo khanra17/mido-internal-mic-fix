@@ -1,66 +1,90 @@
 # mido Internal Mic Fix
 
-A small KernelSU module for the Redmi Note 4 (`mido`) vendor audio layout.
+A KernelSU module for the Redmi Note 4 (`mido`) with a dead bottom microphone.
+Recording and calls use the working top microphone, and you choose which mic to use.
 
-## Fix
+## What it does
 
-Normal built-in recording is routed through the microphone mixer settings that
-worked in a speakerphone call: two input channels, with the secondary mic first.
-This restored internal recording and Gboard voice typing on the tested phone.
+- **The top mic works everywhere**: voice typing, recorders, stereo video, app calls
+  (WhatsApp, Telegram) and SIM calls, on the earpiece as well as the loudspeaker.
+- **You choose the mic** in the *Mic Switch* app, separately for calls, apps and AudioRelay:
+  - Phone (top mic)
+  - Bluetooth earphones
+  - Another device: sound received through AudioRelay becomes this phone's microphone
+- **Quick Settings tile** *Microphone*: tap to switch everything between phone and
+  Bluetooth, long-press for the separate choices.
 
-Only the `handset-mic` block in `/vendor/etc/mixer_paths_mtp.xml` is replaced.
-The installer generates the file from the phone's own verified vendor XML;
-speaker, earpiece, headphone and Bluetooth **output** paths are unchanged.
+Everything starts on **Phone**. In a Bluetooth call you then hear the call in the
+earphones while the other side hears you through the phone's top mic.
 
-The module uses a single systemless bind mount during `post-fs-data`. A one-shot
-late-start hook refreshes the existing audio HAL if it is already running and the
-phone is not in a call. There is no persistent service, polling, audio capture,
-framework hook or SELinux policy relaxation. No mounting metamodule is required.
+## Good to know
 
-## Tested on
-
-- Redmi Note 4 / `mido`, Qualcomm msm8953
-- qassa Android 10: `qassa_Sisu-v2.4_beta_1.s-byNgantu-mido-20260204-0736`
-- KernelSU 3.1.0
-- Internal recording and Gboard voice typing
-- Bluetooth media connected, with recording still using the phone mic
-
-This is a device-specific workaround, not a universal microphone repair. The
-installer requires Android 10 and the exact tested stock mixer hash. It refuses
-unknown configurations instead of replacing them blindly. If the vendor layout
-changes after a ROM update, the boot hook does not mount the replacement.
-
-The working mixer change was tested live. The packaged installer and hooks were
-tested without installing a boot-time module; the first flash/reboot is still a
-separate validation step.
-
-## Bluetooth and scope
-
-Connecting Bluetooth earbuds for playback does not itself force the recording
-input to their mic; the user's successful test retained the phone mic.
-
-This module fixes the built-in recording path. It does **not** disable Bluetooth
-or override every app's explicit microphone choice. An app requesting the
-Bluetooth hands-free/SCO mic, or a Bluetooth-routed call, may still use that mic.
-Globally forcing those cases is a different, unverified policy change and is
-intentionally not included. Stereo/dual-mic paths outside `handset-mic` are also
-left untouched. The earpiece hardware fault is not repaired.
+- While the Bluetooth mic is open, earphone sound drops to call quality. That is how
+  Bluetooth works on Android 10. An app recording starts on the phone mic and moves to
+  the earphones after about a second.
+- **Another device**: choose it first, then start playback in AudioRelay. While it is
+  selected, AudioRelay's sound goes to the recording app instead of the speaker, and
+  recording apps hear silence if AudioRelay is not playing. It works in apps and call
+  apps, not in SIM calls.
+- To **stream this phone's mic** with AudioRelay, set the *AudioRelay* choice. Do not
+  combine it with *Apps: Another device*; AudioRelay would stream its own sound back.
+- Earpiece and Bluetooth calls automatically get +18 dB via `ADC3 Volume=8` combined
+  with a permanent kernel `mic_gain=+12 dB` offset. Normal recordings, loudspeaker
+  calls and wired headsets stay at stock net gain (`Volume=2`).
 
 ## Install
 
 1. Download the ZIP from [Releases](https://github.com/khanra17/mido-internal-mic-fix/releases).
-2. Flash it in KernelSU Manager.
-3. Reboot.
-4. Test a phone-mic recording and Gboard, then repeat with Bluetooth media connected.
+2. Flash it in KernelSU Manager (not in recovery) and reboot.
+3. Open *Mic Switch*. Add the *Microphone* tile from the Quick Settings editor if you want it.
 
-Do not flash this ZIP in recovery. Disable other modules that replace this mixer
-file before installation. Do not add this module on unrelated Redmi models.
+Only for the tested ROM: Android 10, `qassa_Sisu-v2.4_beta_1.s-byNgantu-mido-20260204-0736`,
+KernelSU 3.1.0. The installer checks the exact vendor files and refuses anything else.
+Disable other modules that replace the mixer or audio platform files first.
 
-## Uninstall
+**Uninstall:** remove the module in KernelSU Manager and reboot. Vendor files are never
+modified. If audio fails, use KernelSU safe mode.
 
-Disable or remove the module in KernelSU Manager and reboot. The original vendor
-file is untouched; no microphone preferences or Bluetooth settings need restoring.
-If audio fails, use KernelSU safe mode to disable the module and reboot.
+## How it works
+
+| Part | Purpose |
+| --- | --- |
+| `patch-mixer.awk` | Makes the top mic the primary input of every built-in mic path across three variants (`phone`, `calls`, `bluetooth`), and balances `ADC1`/`ADC2`/`ADC3 Volume` around the permanent `mic_gain=+12 dB` offset (`8` for earpiece/Bluetooth calls, `2` elsewhere). |
+| `patch-platform.awk` | Selects the single-mic calibration (`acdb_id="4"`) for earpiece calls. The stock dual-mic one mutes a signal that comes only from the top mic. |
+| `service.sh` + `apply.sh` | Applies `mic_gain=12`, mounts the right mixer file, and uses KernelSU's `busybox inotifyd` (~0.4 MB RSS) to sleep until *Mic Switch* saves a choice. Switching never needs a reboot. |
+| `RemoteMic.java` | Connects AudioRelay's playback to recording apps inside `audioserver`, then exits immediately. |
+| `HeadsetMic.java` | Opens and closes the headset voice link for ordinary recordings. Runs only while Bluetooth is selected for apps or AudioRelay. |
+
+The two generated files are bind-mounted over the vendor ones. Switching between
+variants swaps the mixer file and restarts the audio HAL, waiting until no call or
+recording is active.
+
+When everything is set to **Phone** (or **Bluetooth** for calls only, or **Another
+device**), no background Java process runs at all—only `busybox inotifyd` waiting on
+the app's config directory. Nothing ever records audio, and the app needs no
+permissions.
+
+## Test status
+
+Measured on the phone (Redmi Note 4 `mido`, Android 10):
+
+| Path | Result |
+| --- | --- |
+| Normal app (`src=1`) | `ADC3 Volume=2`, `mic_gain=12`: exact stock gain (`-56.6 dB` vs `-56.5 dB` tone), `+1.7–2.1 dB` noise floor (`-80 dB` vs `-82 dB`) |
+| Voice typing (`src=6`) | `voice-rec-mic`, top mic active, stock net gain |
+| Stereo recording (`src=1`, 2 ch) | Both channels active and matched (`-50.7 dB` L and R) |
+| Loudspeaker app call (`src=7`, speaker) | `voice-speaker-dmic-ef`, `ADC1`/`ADC3 Volume=2`, stock net gain |
+| Earpiece app call (`src=7`, earpiece) | `voice-dmic-ef`, `txacdb_id 4`, `ADC3 Volume=8` (`+18.1 dB` boost, `25.8 dB` SNR — 1.6 dB cleaner than `+20 dB` digital) |
+| Bluetooth app call, phone mic (`phone`/`calls`) | `bt-sco-headset-wb` output, `Voip_Tx` on `TERT_MI2S_TX`, `ADC3 Volume=8`, live audio `-43` to `-46 dB` |
+| Bluetooth app call, earbud mic (`bluetooth`) | `bt-sco-headset-wb` output, `Voip_Tx` on `INTERNAL_BT_SCO_TX`, top mic off (`DEC1 MUX=ZERO`), live earbud mic audio |
+| Bluetooth app recording (`Apps=Bluetooth`) | `HeadsetMic` opens SCO (`IN=7`), AudioRelay stays on phone (`IN=15`), SCO releases on stop and on `pkill -xf` |
+| Another device as the mic (apps & call apps) | Exact digital loopback (`-23.8 dB`), zero speaker output, zero background process |
+| Live switching & Quick Settings tile | Swaps `phone`/`calls`/`bluetooth` without reboot; defers HAL restart while mic is busy |
+| Fresh install & idle footprint | App status fills on first launch; `busybox inotifyd` uses ~432 KB RSS with no Java daemon running |
+
+SIM calls were checked in the earlier build with a simulated call session (no SIM): the
+right mic and output are selected, though nobody has listened to a real cellular call
+yet.
 
 ## Build
 
@@ -69,9 +93,9 @@ python -m unittest discover -s tests -v
 python tools/build.py
 ```
 
-The builder creates a deterministic release ZIP and SHA-256 file in `dist/`.
-Tests additionally require POSIX `awk`; the Android installer uses KernelSU's
-bundled BusyBox. No Android SDK, NDK, JDK or native build is needed.
+Needs a JDK and the Android SDK (platform and build-tools); no Gradle. The APK is signed
+with the Android debug key unless `MIDOMIC_KEYSTORE` and `MIDOMIC_KEYSTORE_PASSWORD` are
+set. Tests additionally need POSIX `awk`.
 
 ## License
 

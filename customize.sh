@@ -5,34 +5,43 @@
 . "$MODPATH/common.sh"
 
 supported_device || abort "Only the tested Redmi Note 4 (mido), Android 10 layout is supported."
-[ -f "$TARGET" ] || abort "Vendor mixer configuration is missing."
 
-current_hash=$(file_hash "$TARGET") || abort "Cannot read the vendor mixer configuration."
-case "$current_hash" in
-    "$STOCK_SHA256")
-        ui_print "- Generating the verified speakerphone-input patch"
-        awk -f "$MODPATH/patch-mixer.awk" "$TARGET" > "$MODPATH/mixer_paths_mtp.xml.tmp" ||
-            abort "Cannot patch handset-mic."
-        ;;
-    "$FIXED_SHA256")
-        ui_print "- Existing module patch detected"
-        cp "$TARGET" "$MODPATH/mixer_paths_mtp.xml.tmp" ||
-            abort "Cannot copy the existing patch."
-        ;;
-    *)
-        abort "Unsupported or conflicting mixer configuration. No changes were made."
-        ;;
-esac
+# A non-recursive bind shows the real vendor files, even below an older version
+# of this module that is currently mounted over them.
+mkdir -p "$MODPATH/config" "$MODPATH/vendor-etc"
+mount -o bind "$VENDOR_ETC" "$MODPATH/vendor-etc" || abort "Cannot read the vendor directory."
+cp "$MODPATH/vendor-etc/$MIXER" "$MODPATH/config/stock-mixer.xml"
+cp "$MODPATH/vendor-etc/$PLATFORM" "$MODPATH/config/stock-platform.xml"
+umount "$MODPATH/vendor-etc" && rmdir "$MODPATH/vendor-etc"
 
-[ "$(file_hash "$MODPATH/mixer_paths_mtp.xml.tmp")" = "$FIXED_SHA256" ] ||
-    abort "Generated configuration failed its integrity check."
-mv "$MODPATH/mixer_paths_mtp.xml.tmp" "$MODPATH/mixer_paths_mtp.xml" ||
-    abort "Cannot save the generated configuration."
+[ "$(file_hash "$MODPATH/config/stock-mixer.xml")" = "$STOCK_MIXER_SHA256" ] &&
+    [ "$(file_hash "$MODPATH/config/stock-platform.xml")" = "$STOCK_PLATFORM_SHA256" ] ||
+    abort "Unsupported vendor audio configuration. No changes were made."
+
+ui_print "- Generating verified microphone routing"
+for variant in phone calls bluetooth; do
+    awk -v variant="$variant" -f "$MODPATH/patch-mixer.awk" \
+        "$MODPATH/config/stock-mixer.xml" > "$MODPATH/config/$variant.xml" ||
+        abort "Cannot patch the mixer configuration."
+done
+awk -f "$MODPATH/patch-platform.awk" "$MODPATH/config/stock-platform.xml" \
+    > "$MODPATH/config/platform.xml" || abort "Cannot patch the calibration selection."
+rm "$MODPATH/config/stock-mixer.xml" "$MODPATH/config/stock-platform.xml"
+
+MODDIR=$MODPATH
+config_ready || abort "Generated configuration failed its integrity check."
+
+# Keep the Bluetooth-call choice across updates.
+previous=/data/adb/modules/mido_internal_mic_fix/variant
+if [ -f "$previous" ]; then cp "$previous" "$MODPATH/variant"; else echo phone > "$MODPATH/variant"; fi
 
 set_perm_recursive "$MODPATH" 0 0 0755 0644
-set_perm "$MODPATH/post-fs-data.sh" 0 0 0755
-set_perm "$MODPATH/service.sh" 0 0 0755
-set_perm "$MODPATH/mixer_paths_mtp.xml" 0 0 0644 u:object_r:vendor_configs_file:s0
-ui_print "- Playback paths are unchanged"
-ui_print "- No metamodule or background audio daemon is required"
+for script in post-fs-data.sh service.sh apply.sh uninstall.sh; do
+    set_perm "$MODPATH/$script" 0 0 0755
+done
+set_perm_recursive "$MODPATH/config" 0 0 0755 0644 u:object_r:vendor_configs_file:s0
+
+ui_print "- Installing the Mic Switch app"
+pm install -r "$MODPATH/midomic.apk" >/dev/null 2>&1 ||
+    ui_print "! App install failed; it will be retried after reboot"
 ui_print "- Reboot to apply"
