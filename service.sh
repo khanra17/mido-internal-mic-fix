@@ -16,15 +16,17 @@ if [ "$(/system/bin/getprop "init.svc.$HAL_SERVICE")" = running ]; then
     esac
 fi
 
-until [ "$(/system/bin/getprop sys.boot_completed)" = 1 ]; do sleep 2; done
+wait_for_boot
 [ -d "/data/user/0/$APP_ID" ] ||
     /system/bin/pm install -r "$MODDIR/midomic.apk" >/dev/null 2>&1
 
 until /system/bin/service check media.audio_policy 2>/dev/null | grep -q ': found'; do
     sleep 1
 done
-/system/bin/sh "$MODDIR/apply.sh"
-# Sleeps in the kernel until the app saves a choice, then runs apply.sh.
-# KernelSU's busybox avoids an Android 10 toybox bug with single-letter masks
-# and stays under 1 MB RSS.
-exec /data/adb/ksu/bin/busybox inotifyd "$MODDIR/apply.sh" "/data/user/0/$APP_ID:w"
+# call_mic sleeps in the kernel until something changes and runs apply.sh. It should
+# never end; the pause only matters if it was killed.
+while true; do
+    "$MODDIR/call_mic" run "$APP_DATA/config" "$MODDIR/apply.sh" \
+        "$MIC_GAIN_PATH" "$MIC_GAIN" "$CALL_MIC_GAIN" </dev/null >/dev/null 2>&1
+    sleep 1
+done

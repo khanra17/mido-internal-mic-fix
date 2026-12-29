@@ -3,9 +3,11 @@ package io.github.khanra17.midomic;
 
 import android.app.Activity;
 import android.content.ComponentName;
+import android.media.AudioDeviceCallback;
 import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
 import android.os.Bundle;
+import android.os.FileObserver;
 import android.os.Handler;
 import android.os.Looper;
 import android.service.quicksettings.TileService;
@@ -17,6 +19,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -28,6 +31,7 @@ public final class MainActivity extends Activity {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private LinearLayout page;
     private TextView status;
+    private FileObserver files;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -39,6 +43,12 @@ public final class MainActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         scroll.addView(page);
         setContentView(scroll);
+        files = new FileObserver(getDataDir(), FileObserver.CLOSE_WRITE) {
+            @Override
+            public void onEvent(int event, String name) {
+                handler.post(MainActivity.this::showStatus);
+            }
+        };
     }
 
     @Override
@@ -54,34 +64,49 @@ public final class MainActivity extends Activity {
                 MICS, MIC_LABELS);
         status = text("", 14, 0.7f);
         status.setPadding(0, dp(18), 0, 0);
-        refreshStatus.run();
+        files.startWatching();
+        // Reports the connected devices at once, which shows the status.
+        getSystemService(AudioManager.class).registerAudioDeviceCallback(devices, handler);
     }
 
     @Override
     protected void onPause() {
-        handler.removeCallbacks(refreshStatus);
+        files.stopWatching();
+        getSystemService(AudioManager.class).unregisterAudioDeviceCallback(devices);
+        handler.removeCallbacksAndMessages(null);
         super.onPause();
     }
 
-    private final Runnable refreshStatus = new Runnable() {
+    private final AudioDeviceCallback devices = new AudioDeviceCallback() {
         @Override
-        public void run() {
-            File file = Config.statusFile(getDataDir());
-            String text = "";
-            try {
-                if (!file.exists()) {
-                    file.createNewFile();
-                }
-                text = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
-            } catch (IOException e) {
-                text = "";
-            }
-            status.setText(text.isEmpty()
-                    ? "Waiting for the module. Flash it in KernelSU and reboot."
-                    : text + "\n" + headset());
-            handler.postDelayed(this, 1000);
+        public void onAudioDevicesAdded(AudioDeviceInfo[] added) {
+            showStatus();
+        }
+
+        @Override
+        public void onAudioDevicesRemoved(AudioDeviceInfo[] removed) {
+            showStatus();
         }
     };
+
+    private void showStatus() {
+        File file = Config.statusFile(getDataDir());
+        String text = "";
+        try {
+            if (!file.exists()) {
+                // The module answers by filling it.
+                try (FileOutputStream request = new FileOutputStream(file)) {
+                    request.flush();
+                }
+            }
+            text = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            text = "";
+        }
+        status.setText(text.isEmpty()
+                ? "Waiting for the module. Flash it in KernelSU and reboot."
+                : text + "\n" + headset());
+    }
 
     private String headset() {
         for (AudioDeviceInfo device : getSystemService(AudioManager.class)

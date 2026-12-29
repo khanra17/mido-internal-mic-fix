@@ -26,6 +26,9 @@ earphones while the other side hears you through the phone's top mic.
 - Earpiece and Bluetooth calls automatically get +18 dB via `ADC3 Volume=8` combined
   with a permanent kernel `mic_gain=+12 dB` offset. Normal recordings, loudspeaker
   calls and wired headsets stay at stock net gain (`Volume=2`).
+- In Bluetooth calls the top mic gets another +6 dB, because the phone is further away
+  from the mouth. The phone's own noise reduction stays active.
+- After an update, the tile reacts again only after the reboot.
 
 ## Install
 
@@ -46,8 +49,8 @@ modified. If audio fails, use KernelSU safe mode.
 | --- | --- |
 | `patch-mixer.awk` | Makes the top mic the primary input of every built-in mic path across three variants (`phone`, `calls`, `bluetooth`), and balances `ADC1`/`ADC2`/`ADC3 Volume` around the permanent `mic_gain=+12 dB` offset (`8` for earpiece/Bluetooth calls, `2` elsewhere). |
 | `patch-platform.awk` | Selects the single-mic calibration (`acdb_id="4"`) for earpiece calls. The stock dual-mic one mutes a signal that comes only from the top mic. |
-| `service.sh` + `apply.sh` | Applies `mic_gain=12`, mounts the right mixer file, and uses KernelSU's `busybox inotifyd` (~0.4 MB RSS) to sleep until *Mic Switch* saves a choice. Switching never needs a reboot. |
-| `native/call_mic.c` | Switches the mic of a running Bluetooth call in the kernel's mixer, because the audio HAL reads its mixer file only when it starts. Runs only from a change during a call until that call ends, and sleeps until the mixer or the choice changes. |
+| `service.sh` + `apply.sh` | Apply `mic_gain=12`, mount the right mixer file and restart the audio HAL after a change. Switching never needs a reboot. |
+| `native/call_mic.c` | Sleeps until the kernel reports a change of a call's mixer or of the app's choices. Switches the mic of a running Bluetooth call in the kernel's mixer, because the HAL reads its mixer file only when it starts; sets `mic_gain=18` while the top mic is used for a Bluetooth call; runs `apply.sh` when *Mic Switch* saves a choice. |
 | `HeadsetMic.java` | Opens and closes the headset voice link for ordinary recordings. Runs only while Bluetooth is selected for apps. |
 
 The two generated files are bind-mounted over the vendor ones. Switching between
@@ -55,9 +58,19 @@ variants swaps the mixer file and restarts the audio HAL, waiting until no call 
 recording is active. Until then `call_mic` keeps the chosen mic connected, also when the
 call moves to the earpiece or loudspeaker and back.
 
-When apps are set to **Phone** (even when calls are set to **Bluetooth**), no
-background Java process runs at all—only `busybox inotifyd` waiting on the app's
-config directory. Nothing ever records audio, and the app needs no permissions.
+Nothing polls while the phone is idle:
+
+| Process | Runs | Waits for | If it dies |
+| --- | --- | --- | --- |
+| `call_mic` | always (under 3 MB with its shell) | mixer and file events | `service.sh` starts it again; it then corrects a running call |
+| `HeadsetMic.java` | while Bluetooth is selected for apps | Android's recording, device and routing callbacks | `apply.sh` starts it again, also after Android's audio service restarted |
+
+Nothing ever records audio, and the app needs no permissions.
+
+**Noise reduction** in calls is done by the phone's audio DSP with a calibration for each
+pair of output and mic. The calibration for Bluetooth calls also works for the top mic,
+but expects a louder signal. The calibrations of earpiece and loudspeaker calls cannot be
+combined with Bluetooth sound: the DSP then turns off all processing.
 
 ## Test status
 
@@ -77,9 +90,19 @@ Measured on the phone (Redmi Note 4 `mido`, Android 10):
 | Tile during a simulated Bluetooth SIM call, also with quick taps | The other mic is connected after 1.5 s; the call stays open |
 | Choice changed during a simulated Bluetooth app call | Top mic audio stops and returns within about 1 s, starting from either choice |
 | The same over a real Bluetooth voice link (realme Buds Air7) | Live earphone mic audio after the switch, top mic audio after switching back |
-| Moving such calls between Bluetooth, earpiece and loudspeaker | The right mic is connected after 72 of 72 checks |
-| Killing `call_mic` during a call | Back within 2 s |
-| Fresh install & idle footprint | App status fills on first launch; `busybox inotifyd` uses ~432 KB RSS with no Java daemon running |
+| Moving such calls between Bluetooth, earpiece and loudspeaker | The right mic is connected after 48 of 48 checks |
+| Killing `call_mic`, `apply.sh` or `HeadsetMic` | Back within 2.5 s, also during a call |
+| Killing the audio server and the audio HAL | The next Bluetooth call uses the top mic with the right gain |
+| Idle footprint | `call_mic` 1.7 MB and its shell 0.8 MB RSS, no measurable CPU time |
+
+Sound sent to the other side of an app call, for the same recording played to the phone
+(dBFS):
+
+| Call | Quiet room | Speech | Noise alone, after 3 s |
+| --- | --- | --- | --- |
+| Normal earpiece call | -61 | -32 | -56 |
+| Top mic with Bluetooth, v2.1.0 | -76 to -80 | -52 | -68 to -69 |
+| Top mic with Bluetooth, v2.2.0 | -76 to -77 | -46 | -73 to -74 |
 
 SIM calls were checked in the earlier build with a simulated call session (no SIM): the
 right mic and output are selected, though nobody has listened to a real cellular call

@@ -5,10 +5,15 @@ VENDOR_ETC=/vendor/etc
 MIXER=mixer_paths_mtp.xml
 PLATFORM=audio_platform_info.xml
 APP_ID=io.github.khanra17.midomic
+APP_DATA=/data/user/0/$APP_ID
+KSU_BIN=/data/adb/ksu/bin
 HAL_SERVICE=vendor.audio-hal-2-0
 MIC_GAIN_PATH=/sys/kernel/sound_control/mic_gain
 # Permanent digital gain paired with ADC3 Volume=2 (stock net) and 8 (+18 dB call).
 MIC_GAIN=12
+# While the top mic is used for a Bluetooth call. The DSP filters noise well with the
+# headset's calibration, but expects a louder mic close to the mouth.
+CALL_MIC_GAIN=18
 
 STOCK_MIXER_SHA256=66d83c144b406660023654751c7a89adc823018ad3c90d69aa4df20fd5437234
 STOCK_PLATFORM_SHA256=b300413137f78d54e482af97b722fd9cbb090337ba764f93c78784f481aa0001
@@ -17,6 +22,13 @@ PHONE_SHA256=1945277091fd932df26820b0ef07c04b861e13a7c87fdcaf04dcec3755f9dfd6
 CALLS_SHA256=6833c5b683325be37c616c01ce1f8eeab92a9152963cf045216063c5cd56a28a
 BLUETOOTH_SHA256=6dbc073cba12dae0fa883559c1bd46bd98b28f5f3cca99fefa49b81a79eb8296
 PLATFORM_SHA256=0fdcb10537631e390b5a8f6db26bd91fd21529f28c5ddde4a16fb37ff82ddd76
+
+wait_for_boot() {
+    until [ "$(/system/bin/getprop sys.boot_completed)" = 1 ]; do
+        # Sleeps until the property is set or changes from 0.
+        "$KSU_BIN/resetprop" -w sys.boot_completed 0 || sleep 5
+    done
+}
 
 file_hash() {
     hash_output=$(sha256sum "$1") || return 1
